@@ -30,14 +30,6 @@ class Plugin(PluginBase):
                 ConfigProperty(
                     "is_enabled", self, prop_type=ConfigProperty.BOOLEAN_TYPE
                 ),
-                ConfigProperty("cryptocurrency", self, dependency="is_enabled"),
-                ConfigProperty("target_currency", self, dependency="is_enabled"),
-                ConfigProperty(
-                    "show_percentage",
-                    self,
-                    prop_type=ConfigProperty.BOOLEAN_TYPE,
-                    dependency="is_enabled",
-                ),
                 ConfigProperty(
                     "position",
                     self,
@@ -90,10 +82,7 @@ class Plugin(PluginBase):
         return return_value.json() if return_value else None
 
     def __send_request(self, baseurl, timeout):
-        url = baseurl.format(
-            self.config.get("cryptocurrency").lower(),
-            self.config.get("target_currency").lower(),
-        )
+        url = baseurl
         self.__data = self.__get_response_json(url, timeout)
 
     # Overwriting only postprocess method
@@ -113,11 +102,10 @@ class Plugin(PluginBase):
             self.__BASE_URL, Constants.CHECK_CONNECTION_TIMEOUT
         )  # getting request from API with timeout
         if self.__data:
-            name = self.__data[0]["symbol"]  # parsing JSON data
-            price = format(float(self.__data[0]["current_price"]), ".2f")
-            percentage = format(
-                float(self.__data[0]["price_change_percentage_24h"]), ".2f"
-            )
+            verse_details = self.__data['verse']['details']
+            versetext = verse_details['text']
+            reference = verse_details['reference']
+            version = verse_details['version']
 
             image = Image.open(final_photo)
             if not is_horizontal:
@@ -133,12 +121,10 @@ class Plugin(PluginBase):
 
             image_width, image_height = image.size
 
-            text = "{}:{}{}".format(
-                name.upper(),
-                price,
-                (" (" + ("+" if float(percentage) > 0 else "") + percentage + "%)")
-                if bool(self.config.getint("show_percentage"))
-                else "",
+            text = "{} - {}{}".format(
+                versetext,
+                reference,
+                version
             )
             size = draw.textlength(text, font=font)  # calculating text width
 
