@@ -5,7 +5,7 @@ from importlib.resources import files
 import requests
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
-from epiframe.config.property import ConfigProperty, PropertyType
+from epiframe.config.property import ConfigError, ConfigProperty, PropertyType
 from epiframe.plugins.base import PhotoFile, Plugin as PluginBase
 
 
@@ -101,6 +101,17 @@ class Plugin(PluginBase):
             y += step
         return True
 
+    def _safe_bounds(self, image):
+        # Older ePiframe 2.x releases do not declare the optional global settings.
+        try:
+            left, top, right, bottom = (
+                self.global_config.getint(f"safe_margin_{edge}")
+                for edge in ("left", "top", "right", "bottom")
+            )
+        except (ConfigError, KeyError):
+            left = top = right = bottom = 0
+        return left, top, image.width - right, image.height - bottom
+
     def postprocess_photo(self, photo: PhotoFile) -> None:
         verse = self._verse()
         if verse is None:
@@ -114,6 +125,12 @@ class Plugin(PluginBase):
                 Image.Transpose.ROTATE_90 if photo.rotation == 90
                 else Image.Transpose.ROTATE_270
             )
+        full_image = image
+        safe_bounds = self._safe_bounds(image)
+        if safe_bounds[2] <= safe_bounds[0] or safe_bounds[3] <= safe_bounds[1]:
+            self.logger.warning("Bible overlay skipped: safe margins leave no visible area.")
+            return
+        image = image.crop(safe_bounds)
         draw = ImageDraw.Draw(image)
         width, height = image.size
         available_width = width - 2 * self.MARGIN
@@ -156,6 +173,8 @@ class Plugin(PluginBase):
         else:
             self.logger.warning("Bible overlay skipped: verse does not fit the display.")
             return
+        full_image.paste(image, safe_bounds[:2])
+        image = full_image
         if not photo.horizontal:
             image = image.transpose(
                 Image.Transpose.ROTATE_270 if photo.rotation == 90

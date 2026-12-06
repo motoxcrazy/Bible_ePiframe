@@ -44,6 +44,7 @@ starting epiframe. The four original setting names and values are preserved:
 
 Choose `shadow_style` on the plugin's settings page in the epiframe web interface.
 When an existing configuration is loaded, epiframe adds `shadow_style=classic` automatically.
+When supported by ePiframe, the four global display safe margins are added to the plugin's built-in padding. Older installations continue to use the original margin.
 Verses wrap inside a 30-pixel margin and reduce their font size when needed to
 fit the display. Portrait frames work with either rotation. If a verse cannot
 fit even at size 8, the photo is left unchanged and a warning is logged.

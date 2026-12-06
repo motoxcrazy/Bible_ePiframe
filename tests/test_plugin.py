@@ -32,7 +32,9 @@ class PluginTests(unittest.TestCase):
         (self.path / "config.cfg").write_text(
             f"[General]\nis_enabled=1\nposition={position}\nfont={font}\nfont_color={color}\n"
         )
-        return MODULE.Plugin(PluginContext(self.path, logging.getLogger("bible-test"), Mock()))
+        global_config = Mock()
+        global_config.getint.side_effect = KeyError
+        return MODULE.Plugin(PluginContext(self.path, logging.getLogger("bible-test"), global_config))
 
     def photo(self, mode="RGB", horizontal=True, rotation=90, mono_background=1):
         path = self.path / "photo.bmp"
@@ -118,6 +120,31 @@ class PluginTests(unittest.TestCase):
                             self.assertEqual(image.getpixel((x, box[3] - 3)), 128)
             self.assertLess(coverage[0], coverage[1])
             self.assertLess(coverage[1], coverage[2])
+
+    def test_global_safe_margins(self):
+        margins = dict(safe_margin_left=40, safe_margin_top=50,
+                       safe_margin_right=60, safe_margin_bottom=70)
+        for style, position, horizontal, rotation in product(
+            ("classic", "thick", "block"), range(4), (True, False), (90, 270)
+        ):
+            plugin = self.plugin(position)
+            plugin.global_config.getint.side_effect = margins.__getitem__
+            plugin.config.set("shadow_style", style)
+            photo = self.photo(horizontal=horizontal, rotation=rotation)
+            before = Image.open(photo.path).convert("RGB")
+            with patch.object(plugin, "_verse", return_value=("A verse", "Psalm 1:1", "KJV")):
+                plugin.postprocess_photo(photo)
+            with Image.open(photo.path) as after:
+                diff = ImageChops.difference(before, after.convert("RGB"))
+            if not horizontal:
+                diff = diff.transpose(Image.Transpose.ROTATE_90 if rotation == 90
+                                      else Image.Transpose.ROTATE_270)
+            box = diff.getbbox()
+            self.assertIsNotNone(box)
+            self.assertGreaterEqual(box[0], 40 + plugin.MARGIN)
+            self.assertGreaterEqual(box[1], 50 + plugin.MARGIN)
+            self.assertLessEqual(box[2], diff.width - 60 - plugin.MARGIN)
+            self.assertLessEqual(box[3], diff.height - 70 - plugin.MARGIN)
 
     def test_no_partial_overlay_when_verse_does_not_fit(self):
         plugin = self.plugin()
