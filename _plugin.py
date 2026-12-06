@@ -30,6 +30,8 @@ class Plugin(PluginBase):
                            dependency="is_enabled", min_value=8),
             ConfigProperty("font_color", dependency="is_enabled",
                            possible=["white", "black"]),
+            ConfigProperty("shadow_style", dependency="is_enabled",
+                           possible=["classic", "thick", "block"]),
         ]
 
     def _verse(self) -> tuple[str, str, str] | None:
@@ -76,6 +78,29 @@ class Plugin(PluginBase):
             lines.append(line)
         return "\n".join(lines)
 
+    def _draw_block(self, image, text, font, position, padding, fill, background):
+        """Draw joined, rounded strips if the entire verse and reference fit."""
+        draw = ImageDraw.Draw(image)
+        lines = text.splitlines()
+        boxes = [draw.textbbox((0, 0), line, font=font) for line in lines]
+        widths = [right - left + 2 * padding for left, _, right, _ in boxes]
+        top = min(box[1] for box in boxes)
+        radius = padding // 2
+        step = max(box[3] for box in boxes) - top + padding
+        height = len(lines) * step + 2 * radius
+        if max(widths) > image.width - 2 * self.MARGIN or height > image.height - 2 * self.MARGIN:
+            return False
+
+        y = image.height - self.MARGIN - height if position in (2, 3) else self.MARGIN
+        for line, box, width in zip(lines, boxes, widths):
+            x = image.width - self.MARGIN - width if position in (1, 3) else self.MARGIN
+            # Overlap the rounded ends so neighbouring lines share a solid background.
+            draw.rounded_rectangle((x, y, x + width - 1, y + step + 2 * radius - 1),
+                                   radius=radius, fill=background)
+            draw.text((x + padding - box[0], y + padding - top), line, font=font, fill=fill)
+            y += step
+        return True
+
     def postprocess_photo(self, photo: PhotoFile) -> None:
         verse = self._verse()
         if verse is None:
@@ -91,38 +116,46 @@ class Plugin(PluginBase):
             )
         draw = ImageDraw.Draw(image)
         width, height = image.size
-        available_width = width - 2 * (self.MARGIN + self.STROKE)
+        available_width = width - 2 * self.MARGIN
         available_height = height - 2 * self.MARGIN
         if available_width <= 0 or available_height <= 0:
             self.logger.warning("Bible overlay skipped: display is too small.")
             return
         verse_text, reference, version = verse
+        style = self.config.get("shadow_style")
+        stroke = 2 * self.STROKE if style == "thick" else self.STROKE
+        color = self.config.get("font_color")
+        fill = ImageColor.getcolor(color, image.mode)
+        contrast = ImageColor.getcolor("black" if color == "white" else "white", image.mode)
+        position = self.config.getint("position")
         for size in range(min(self.config.getint("font"), height), 7, -1):
+            padding = max(4, size // 3) if style == "block" else stroke
+            wrap_width = available_width - 2 * padding
+            if wrap_width <= 0:
+                continue
             font = self._font(size)
-            text = (self._wrap(draw, verse_text, font, available_width) + "\n"
-                    + self._wrap(draw, f"{reference} ({version})", font, available_width))
+            text = (self._wrap(draw, verse_text, font, wrap_width) + "\n"
+                    + self._wrap(draw, f"{reference} ({version})", font, wrap_width))
+            if style == "block":
+                if self._draw_block(image, text, font, position, padding, fill, contrast):
+                    break
+                continue
             bounds = draw.multiline_textbbox(
-                (0, 0), text, font=font, spacing=4, stroke_width=self.STROKE,
+                (0, 0), text, font=font, spacing=4, stroke_width=stroke,
             )
-            if (bounds[2] - bounds[0] <= width - 2 * self.MARGIN
-                    and bounds[3] - bounds[1] <= available_height):
-                break
+            if bounds[2] - bounds[0] > available_width or bounds[3] - bounds[1] > available_height:
+                continue
+            x = width - self.MARGIN - bounds[2] if position in (1, 3) else self.MARGIN - bounds[0]
+            y = height - self.MARGIN - bounds[3] if position in (2, 3) else self.MARGIN - bounds[1]
+            draw.multiline_text(
+                (x, y), text, font=font, spacing=4,
+                align="right" if position in (1, 3) else "left",
+                fill=fill, stroke_width=stroke, stroke_fill=contrast,
+            )
+            break
         else:
             self.logger.warning("Bible overlay skipped: verse does not fit the display.")
             return
-        position = self.config.getint("position")
-        x = (width - self.MARGIN - bounds[2] if position in (1, 3)
-             else self.MARGIN - bounds[0])
-        y = (height - self.MARGIN - bounds[3] if position in (2, 3)
-             else self.MARGIN - bounds[1])
-        color = self.config.get("font_color")
-        draw.multiline_text(
-            (x, y), text, font=font, spacing=4,
-            align="right" if position in (1, 3) else "left",
-            fill=ImageColor.getcolor(color, image.mode),
-            stroke_width=self.STROKE,
-            stroke_fill=ImageColor.getcolor("black" if color == "white" else "white", image.mode),
-        )
         if not photo.horizontal:
             image = image.transpose(
                 Image.Transpose.ROTATE_270 if photo.rotation == 90

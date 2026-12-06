@@ -11,6 +11,10 @@ position=0
 # Default: 20.
 font=20
 
-# Verse text color: white or black. The outline uses the opposite color.
+# Verse text color: white or black. The outline or block uses the opposite color.
 # Default: white.
 font_color=white
+
+# Shadow style. Classic uses a 2-pixel outline, thick uses a 4-pixel outline,
+# and block puts a solid, rounded background behind each line.
+shadow_style=classic
