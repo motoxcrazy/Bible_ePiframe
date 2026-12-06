@@ -1,43 +1,74 @@
-# ePiframe_plugin
+# Bible epiframe
 
-This code is a template to create new plugins for [ePiframe](https://github.com/MikeGawi/ePiframe) photo frame.
+Displays OurManna's verse of the day over each photo, with the Bible reference
+and translation. Requires **epiframe 2.0 or later (Plugin API v2)** and Python 3.11+.
 
-Check [the list](#plugins-list) of available plugins!
+## Install
 
-# What is it?
+For a script installation of epiframe, clone this repository into its plugins folder:
 
-The base plugin class exposes methods to add new functions to photo frame or even to the Raspberry Pi itself as ePiframe runs its own auto recovering service, Flask based website with jQuery and Bootstrap 5 and can trigger system functions. The plugin provides basic frame helper modules, access to backend and customizable configuration class that has validation, conversion, dependencies, value/type verification and more.
+```sh
+cd ~/ePiframe-v2/plugins  # use your own epiframe installation folder
+git clone https://github.com/motoxcrazy/Bible_ePiframe.git
+```
 
-With these methods plugin can extend ALL ePiframe photo functions:
-* Adds new photos source and photos retrieving methods, e.g. new image hosting site source, adding methods to sync with cloud, etc.
-* Manipulates collected photos list before selecting the photo, e.g. sorting, filtering, turning upside-down, adding AI recognition etc.
-* Preprocesses a high quality photo before conversion for the display, e.g. oil paint effect, photo filters, frame, stamps, etc.
-* Postprocesses converted (for the display size and type) photo before sending to frame, e.g. add text, re-convert, etc.
+Private repositories require your normal GitHub authentication. Set `is_enabled=1`
+in `Bible_ePiframe/config.cfg`, then check and restart the frame:
 
-But also methods to extend not strictly photo related functions:
-* Extends API functions, e.g. adding REST API, returns data by query/website such as getting hardware statistics, exposes API for smart home server, etc.
-* Adds WebUI new website, e.g. adds a server controlling site, with optional link in the WebUI menu and ePiframe templating.
-* Adds new action buttons in WebUI Tools section of ePiframe, e.g. controls device, triggers system action, controls smart devices, etc.
-* Adds new thread to ePiframe service, e.g. frequently gathering data, scheduled triggers, etc.
+```sh
+epiframe check-config
+epiframe test --no-skip  # prepares a photo without sending it to the display
+sudo systemctl restart ePiframe
+```
 
-# How to start?
+No additional Python dependencies are needed: requests and Pillow are included
+with epiframe. The plugin uses epiframe's bundled Noto Sans font.
 
-Check the detailed [documentation](https://github.com/MikeGawi/ePiframe_plugin/blob/master/docs/SETUP.md) with examples and [tutorial](https://github.com/MikeGawi/ePiframe_plugin/blob/master/docs/TUTORIAL.md) and have fun!
+For a DEB installation, put the plugin in `/var/lib/epiframe/plugins` instead
+and ensure the `epiframe` user owns it. Restart `epiframe.service`.
 
-# Contribution
+## Settings and migration from 1.x
 
-Please follow these rules if you want to create your own plugin:
-* Include screenshot of visual changes made by the plugin (if any)
-* Add a short, one sentence, clear description what it does and put this data in the plugin class as well
-* Add what external APIs/sites/modules/projects it uses and if they have limitations or price
-* Include a detailed installation instruction, what needs to be installed and configured
-* Add plugin details in the table below and create a pull request - it will appear on this site
+Copy an existing plugin's `config.cfg` into the updated plugin folder before
+starting epiframe. The four original setting names and values are preserved:
 
-# Plugins list
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `is_enabled` | `0` | Set to `1` to enable the overlay. |
+| `position` | `0` | `0` top-left, `1` top-right, `2` bottom-left, `3` bottom-right. |
+| `font` | `20` | Font size in pixels, minimum `8`. |
+| `font_color` | `white` | `white` or `black`, with an outline in the opposite color. |
 
-| Plugin name and URL                                                            | Author                                  | Description                                                  |
-|--------------------------------------------------------------------------------|-----------------------------------------|--------------------------------------------------------------|
-| [cryptocurrency_ePiframe](https://github.com/MikeGawi/cryptocurrency_ePiframe) | [MikeGawi](https://github.com/MikeGawi) | Displays cryptocurrency price and percentage change on frame |
-| [cartoon_ePiframe](https://github.com/MikeGawi/cartoon_ePiframe)               | [MikeGawi](https://github.com/MikeGawi) | Photo cartoon-like style preprocessing                       |
-| [decor_ePiframe](https://github.com/MikeGawi/decor_ePiframe)                   | [MikeGawi](https://github.com/MikeGawi) | Display decorative frames and quotes on frame                |
-||||
+Settings also appear on the plugin's settings page in the epiframe web interface.
+Verses wrap inside a 30-pixel margin and reduce their font size when needed to
+fit the display. Portrait frames work with either rotation. If a verse cannot
+fit even at size 8, the photo is left unchanged and a warning is logged.
+
+The v2 update replaces the old framework imports, nested configuration manager
+and multi-argument photo hook with `PluginContext`, `settings()` and
+`postprocess_photo(PhotoFile)`. It uses Pillow's current rotation API and finds
+the existing font in its new package location. Older `modules.*` imports and
+the old `static/fonts` path are no longer used.
+
+The free [OurManna API](https://www.ourmanna.com/verses/api/) requires internet
+access and no API key. It is queried with a ten-second timeout. Network errors,
+HTTP failures or invalid responses leave the photo unchanged and log a warning.
+The translation is supplied by OurManna; this plugin does not select one.
+
+## Tests
+
+Run in an environment containing epiframe 2.0:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+Tests load the actual Plugin API v2, check legacy settings, exercise layout in
+all corners and both portrait rotations, and verify that API failures do not
+damage the original image. See [docs/preview.png](docs/preview.png) for an example
+rendered through the v2 photo hook.
+
+The `docs/SETUP.md`, `docs/TUTORIAL.md` and `docs/ePiSync_code_tutorial/` files are
+the original upstream 1.x template documentation, retained as historical material.
+Use the current [Plugin API v2 documentation](https://github.com/MikeGawi/ePiframe_plugin)
+when extending this plugin.
