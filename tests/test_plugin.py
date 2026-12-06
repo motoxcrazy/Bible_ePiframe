@@ -32,7 +32,9 @@ class PluginTests(unittest.TestCase):
         (self.path / "config.cfg").write_text(
             f"[General]\nis_enabled=1\nposition={position}\nfont={font}\nfont_color={color}\n"
         )
-        return MODULE.Plugin(PluginContext(self.path, logging.getLogger("bible-test"), Mock()))
+        global_config = Mock()
+        global_config.getint.side_effect = KeyError
+        return MODULE.Plugin(PluginContext(self.path, logging.getLogger("bible-test"), global_config))
 
     def photo(self, mode="RGB", horizontal=True, rotation=90, mono_background=1):
         path = self.path / "photo.bmp"
@@ -50,7 +52,7 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(plugin.config.get_possible_values("shadow_style"),
                          ["classic", "thick", "block"])
         self.assertEqual({setting.name for setting in plugin.settings()},
-                         {"is_enabled", "position", "font", "font_color", "shadow_style"})
+                         {"is_enabled", "position", "font", "font_color", "shadow_style", "translation"})
 
     def test_all_corners_modes_and_portrait_rotations_stay_inside_margins(self):
         for style, position in product(("classic", "thick", "block"), range(4)):
@@ -119,6 +121,20 @@ class PluginTests(unittest.TestCase):
             self.assertLess(coverage[0], coverage[1])
             self.assertLess(coverage[1], coverage[2])
 
+    def test_visible_region_uses_normal_padding(self):
+        plugin = self.plugin()
+        plugin.global_config.getint.side_effect = lambda _: 100
+        photo = self.photo()
+        Image.new("RGB", (320, 160), "gray").save(photo.path)
+        before = Image.open(photo.path).convert("RGB")
+        with patch.object(plugin, "_verse", return_value=("A verse", "Psalm 1:1", "KJV")):
+            plugin.postprocess_photo(photo)
+        with Image.open(photo.path) as after:
+            box = ImageChops.difference(before, after.convert("RGB")).getbbox()
+        self.assertIsNotNone(box)
+        self.assertAlmostEqual(box[0], plugin.MARGIN, delta=3)
+        self.assertAlmostEqual(box[1], plugin.MARGIN, delta=3)
+
     def test_no_partial_overlay_when_verse_does_not_fit(self):
         plugin = self.plugin()
         photo = self.photo()
@@ -156,6 +172,24 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(plugin._verse(), ("A verse", "John 1:1", "KJV"))
             self.assertEqual(get.call_args.kwargs["timeout"], 10)
             response.raise_for_status.assert_called_once()
+
+    def test_translation_uses_same_passage(self):
+        plugin = self.plugin()
+        plugin.config.set("translation", "English - King James Version (KJV)")
+        response = Mock()
+        response.json.return_value = {"translation_id": "kjv", "text": " A translated verse. "}
+        with patch.object(MODULE.requests, "get", return_value=response) as get:
+            self.assertEqual(plugin._translate(("Original", "John 3:16", "NIV")),
+                             ("A translated verse.", "John 3:16", "KJV"))
+            get.assert_called_once_with("https://bible-api.com/John%203%3A16",
+                                        params={"translation": "kjv"}, timeout=10)
+
+    def test_translation_failure_keeps_correct_original_label(self):
+        plugin = self.plugin()
+        plugin.config.set("translation", "Spanish - Reina Valera 1909")
+        original = ("Original", "John 3:16", "NIV")
+        with patch.object(MODULE.requests, "get", side_effect=requests.Timeout):
+            self.assertEqual(plugin._translate(original), original)
 
     def test_long_words_wrap_without_losing_characters(self):
         plugin = self.plugin()
