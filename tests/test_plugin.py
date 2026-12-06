@@ -1,0 +1,124 @@
+"""Run with python -m unittest discover -s tests -v in an epiframe 2.0 environment."""
+
+import importlib.util
+import logging
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import requests
+from PIL import Image, ImageChops
+from epiframe.plugins.base import PhotoFile, PluginContext
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("bible_plugin", ROOT / "_plugin.py")
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class PluginTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+        (self.path / "default").mkdir()
+        shutil.copy(ROOT / "default/config.default", self.path / "default/config.default")
+
+    def plugin(self, position=0, font=20, color="white"):
+        # Existing 1.x keys and values must survive loading through the real v2 base.
+        (self.path / "config.cfg").write_text(
+            f"[General]\nis_enabled=1\nposition={position}\nfont={font}\nfont_color={color}\n"
+        )
+        return MODULE.Plugin(PluginContext(self.path, logging.getLogger("bible-test"), Mock()))
+
+    def photo(self, mode="RGB", horizontal=True, rotation=90):
+        path = self.path / "photo.bmp"
+        Image.new(mode, (800, 480), 128 if mode != "1" else 1).save(path)
+        return PhotoFile(path, None, 800, 480, horizontal, rotation, Mock())
+
+    def test_v1_settings_and_v2_hook(self):
+        plugin = self.plugin(3, 28, "black")
+        self.assertTrue(plugin.enabled)
+        self.assertTrue(plugin.implements("postprocess_photo"))
+        self.assertEqual(plugin.config.getint("position"), 3)
+        self.assertEqual(plugin.config.getint("font"), 28)
+        self.assertEqual(plugin.config.get("font_color"), "black")
+        self.assertEqual({setting.name for setting in plugin.settings()},
+                         {"is_enabled", "position", "font", "font_color"})
+
+    def test_all_corners_modes_and_portrait_rotations_stay_inside_margins(self):
+        for position in range(4):
+            for mode in ("RGB", "L", "1", "P"):
+                for horizontal, rotation in ((True, 90), (False, 90), (False, 270)):
+                    with self.subTest(position=position, mode=mode, rotation=rotation,
+                                      horizontal=horizontal):
+                        plugin = self.plugin(position, color="black" if position in (1, 2) else "white")
+                        photo = self.photo(mode, horizontal, rotation)
+                        before = Image.open(photo.path).convert("RGB")
+                        with patch.object(plugin, "_verse", return_value=(
+                            "A long verse with enough words to need several lines " * 5,
+                            "Psalm 119:105", "KJV",
+                        )):
+                            plugin.postprocess_photo(photo)
+                        with Image.open(photo.path) as source:
+                            after = source.convert("RGB")
+                        self.assertEqual(after.size, (800, 480))
+                        diff = ImageChops.difference(before, after)
+                        if not horizontal:
+                            diff = diff.transpose(Image.Transpose.ROTATE_90 if rotation == 90
+                                                  else Image.Transpose.ROTATE_270)
+                        box = diff.getbbox()
+                        self.assertIsNotNone(box)
+                        width, height = diff.size
+                        self.assertGreaterEqual(box[0], plugin.MARGIN)
+                        self.assertGreaterEqual(box[1], plugin.MARGIN)
+                        self.assertLessEqual(box[2], width - plugin.MARGIN)
+                        self.assertLessEqual(box[3], height - plugin.MARGIN)
+                        if position in (1, 3):
+                            self.assertAlmostEqual(box[2], width-plugin.MARGIN, delta=3)
+                        else:
+                            self.assertAlmostEqual(box[0], plugin.MARGIN, delta=3)
+                        if position in (2, 3):
+                            self.assertAlmostEqual(box[3], height-plugin.MARGIN, delta=3)
+                        else:
+                            self.assertAlmostEqual(box[1], plugin.MARGIN, delta=3)
+
+    def test_api_failures_leave_original_file_unchanged(self):
+        plugin = self.plugin()
+        photo = self.photo()
+        original = photo.path.read_bytes()
+        for error in (requests.Timeout("offline"), requests.HTTPError("503"), ValueError("json")):
+            with self.subTest(error=error), patch.object(MODULE.requests, "get", side_effect=error):
+                plugin.postprocess_photo(photo)
+                self.assertEqual(photo.path.read_bytes(), original)
+        for payload in ({}, {"verse": None}, {"verse": {"details": {"text": 123}}}):
+            response = Mock()
+            response.json.return_value = payload
+            with self.subTest(payload=payload), patch.object(MODULE.requests, "get", return_value=response):
+                plugin.postprocess_photo(photo)
+                self.assertEqual(photo.path.read_bytes(), original)
+
+    def test_api_response_and_timeout(self):
+        plugin = self.plugin()
+        response = Mock()
+        response.json.return_value = {"verse": {"details": {
+            "text": "  A   verse  ", "reference": "John 1:1", "version": "KJV"}}}
+        with patch.object(MODULE.requests, "get", return_value=response) as get:
+            self.assertEqual(plugin._verse(), ("A verse", "John 1:1", "KJV"))
+            self.assertEqual(get.call_args.kwargs["timeout"], 10)
+            response.raise_for_status.assert_called_once()
+
+    def test_long_words_wrap_without_losing_characters(self):
+        plugin = self.plugin()
+        draw = MODULE.ImageDraw.Draw(Image.new("RGB", (800, 480)))
+        word = "abcdefghij" * 30
+        wrapped = plugin._wrap(draw, word, plugin._font(20), 100)
+        self.assertEqual(wrapped.replace("\n", ""), word)
+        for line in wrapped.splitlines():
+            self.assertLessEqual(draw.textlength(line, font=plugin._font(20)), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

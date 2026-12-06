@@ -1,164 +1,132 @@
-from modules.base.pluginbase import PluginBase
-from modules.base.configbase import ConfigBase
-from misc.configproperty import ConfigProperty
-from misc.constants import Constants
-from PIL import Image, ImageDraw, ImageFont, ImageColor
-from misc.logs import Logs
-from modules.convertmanager import ConvertManager
-from modules.pidmanager import PIDManager
+"""Verse-of-the-day overlay for epiframe 2.0 (Plugin API v2)."""
+
+from importlib.resources import files
+
 import requests
+from PIL import Image, ImageColor, ImageDraw, ImageFont
+
+from epiframe.config.property import ConfigProperty, PropertyType
+from epiframe.plugins.base import PhotoFile, Plugin as PluginBase
 
 
 class Plugin(PluginBase):
-
-    name = "Bible ePiframe"
+    name = "Bible epiframe"
     author = "motoxcrazy"
-    description = "Displays verse of the day on the change of frame"
+    description = "Displays the Bible verse of the day when the frame changes."
     site = "https://github.com/motoxcrazy/Bible_ePiframe"
-    info = "Uses free API from https://beta.ourmanna.com/"
+    info = "Uses the free OurManna verse-of-the-day API. Requires epiframe 2.0."
 
-    __MARGIN = 30
-    __POSITION_VALUES = [0, 1, 2, 3]
-    __COLORS = {"WHITE": 255, "BLACK": 0}
-    __BASE_URL = "https://beta.ourmanna.com/api/v1/get?format=json&order=daily"
+    MARGIN = 30
+    STROKE = 2
+    TIMEOUT = 10
+    VERSE_URL = "https://beta.ourmanna.com/api/v1/get?format=json&order=daily"
 
-    class PluginConfigManager(ConfigBase):
-        # building settings according to config.default file
-        # notice that referring to plugin class is done with self.main_class
-        def load_settings(self):
-            self.SETTINGS = [
-                ConfigProperty(
-                    "is_enabled", self, prop_type=ConfigProperty.BOOLEAN_TYPE
-                ),
-                ConfigProperty(
-                    "position",
-                    self,
-                    dependency="is_enabled",
-                    prop_type=ConfigProperty.INTEGER_TYPE,
-                    possible=self.main_class.get_positions(),
-                ),
-                ConfigProperty(
-                    "font",
-                    self,
-                    dependency="is_enabled",
-                    minvalue=8,
-                    prop_type=ConfigProperty.INTEGER_TYPE,
-                ),
-                ConfigProperty(
-                    "font_color",
-                    self,
-                    dependency="is_enabled",
-                    possible=self.main_class.get_colors(),
-                ),
-            ]
+    def settings(self) -> list[ConfigProperty]:
+        return [
+            *super().settings(),
+            ConfigProperty("position", PropertyType.INTEGER,
+                           dependency="is_enabled", possible=[0, 1, 2, 3]),
+            ConfigProperty("font", PropertyType.INTEGER,
+                           dependency="is_enabled", min_value=8),
+            ConfigProperty("font_color", dependency="is_enabled",
+                           possible=["white", "black"]),
+        ]
 
-    def __init__(
-        self,
-        path: str,
-        pid_manager: PIDManager,
-        logging: Logs,
-        global_config: ConfigBase,
-    ):
-
-        super().__init__(
-            path, pid_manager, logging, global_config
-        )  # default constructor
-
-    # config possible values methods
-    def get_positions(self):
-        return self.__POSITION_VALUES
-
-    def get_colors(self):
-        return [key.lower() for key in self.__COLORS.keys()]
+    def _verse(self) -> tuple[str, str, str] | None:
+        try:
+            response = requests.get(
+                self.VERSE_URL, timeout=self.TIMEOUT,
+                headers={"Accept": "application/json"},
+            )
+            response.raise_for_status()
+            details = response.json()["verse"]["details"]
+            values = tuple(details[key] for key in ("text", "reference", "version"))
+            if not all(isinstance(value, str) and value.strip() for value in values):
+                raise ValueError("missing verse text, reference or version")
+            return tuple(" ".join(value.split()) for value in values)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            self.logger.warning("Bible verse unavailable; keeping the photo: %s", error)
+            return None
 
     @staticmethod
-    def __get_response_json(url: str, timeout: int):
-        try:
-            return_value = requests.get(url, timeout=timeout)
-            return_value.raise_for_status()
-        except requests.ConnectionError:
-            return_value = None
+    def _font(size: int) -> ImageFont.FreeTypeFont:
+        # In 2.0 the existing font lives inside the Python package.
+        font = files("epiframe.weather") / "fonts" / "NotoSans-SemiCondensed.ttf"
+        return ImageFont.truetype(str(font), size)
 
-        return return_value.json() if return_value else None
+    @staticmethod
+    def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> str:
+        """Wrap words, splitting an unusually long word instead of clipping it."""
+        lines = []
+        line = ""
+        for word in text.split():
+            candidate = f"{line} {word}" if line else word
+            if draw.textlength(candidate, font=font) <= width:
+                line = candidate
+                continue
+            if line:
+                lines.append(line)
+                line = ""
+            for letter in word:
+                if line and draw.textlength(line + letter, font=font) > width:
+                    lines.append(line)
+                    line = ""
+                line += letter
+        if line:
+            lines.append(line)
+        return "\n".join(lines)
 
-    def __send_request(self, baseurl, timeout):
-        url = baseurl
-        self.__data = self.__get_response_json(url, timeout)
-
-    # Overwriting only postprocess method
-    def postprocess_photo(
-        self,
-        final_photo: str,
-        width: int,
-        height: int,
-        is_horizontal: bool,
-        convert_manager: ConvertManager,
-        photo,
-        id_label: str,
-        creation_label: str,
-        source_label: str,
-    ):
-        self.__send_request(
-            self.__BASE_URL, Constants.CHECK_CONNECTION_TIMEOUT
-        )  # getting request from API with timeout
-        if self.__data:
-            verse_details = self.__data['verse']['details']
-            versetext = verse_details['text']
-            reference = verse_details['reference']
-            version = verse_details['version']
-
-            image = Image.open(final_photo)
-            if not is_horizontal:
-                image = image.transpose(
-                    Image.ROTATE_90
-                    if self.global_config.getint("rotation") == 90
-                    else Image.ROTATE_270
-                )  # rotating image if frame not in horizontal position
-            draw = ImageDraw.Draw(image)
-            font = ImageFont.truetype(
-                "static/fonts/NotoSans-SemiCondensed.ttf", self.config.getint("font")
-            )  # existing ePiframe font is loaded
-
-            image_width, image_height = image.size
-
-            text = "{} - {}{}".format(
-                versetext,
-                reference,
-                version
+    def postprocess_photo(self, photo: PhotoFile) -> None:
+        verse = self._verse()
+        if verse is None:
+            return
+        with Image.open(photo.path) as source:
+            image = source.copy()
+        if image.mode == "P":
+            image = image.convert("RGB")
+        if not photo.horizontal:
+            image = image.transpose(
+                Image.Transpose.ROTATE_90 if photo.rotation == 90
+                else Image.Transpose.ROTATE_270
             )
-            size = draw.textlength(text, font=font)  # calculating text width
-
-            x = self.__MARGIN
-            y = self.__MARGIN
-
-            if self.config.getint("position") in [1, 3]:
-                x = image_width - size - self.__MARGIN
-
-            if self.config.getint("position") in [2, 3]:
-                y = image_height - self.__MARGIN - self.config.getint("font")
-
-            fill_color = self.__COLORS[
-                self.config.get("font_color").upper()
-            ]  # getting fill and stroke colors...
-            stroke_color = (
-                self.__COLORS["WHITE"] + self.__COLORS["BLACK"]
-            ) - fill_color
-
-            stroke = ImageColor.getcolor(
-                {value: key for key, value in self.__COLORS.items()}[stroke_color],
-                image.mode,
-            )  # ...according to the image mode (can be black & white)
-            fill = ImageColor.getcolor(self.config.get("font_color"), image.mode)
-
-            draw.text(
-                (x, y), text, font=font, fill=fill, stroke_width=2, stroke_fill=stroke
-            )  # drawing text
-
-            if not is_horizontal:
-                image = image.transpose(
-                    Image.ROTATE_270
-                    if self.global_config.getint("rotation") == 90
-                    else Image.ROTATE_90
-                )  # rotating back if in vertical position
-
-            image.save(final_photo)  # saving as final photo
+        draw = ImageDraw.Draw(image)
+        width, height = image.size
+        available_width = width - 2 * (self.MARGIN + self.STROKE)
+        available_height = height - 2 * self.MARGIN
+        if available_width <= 0 or available_height <= 0:
+            self.logger.warning("Bible overlay skipped: display is too small.")
+            return
+        verse_text, reference, version = verse
+        for size in range(min(self.config.getint("font"), height), 7, -1):
+            font = self._font(size)
+            text = (self._wrap(draw, verse_text, font, available_width) + "\n"
+                    + self._wrap(draw, f"{reference} ({version})", font, available_width))
+            bounds = draw.multiline_textbbox(
+                (0, 0), text, font=font, spacing=4, stroke_width=self.STROKE,
+            )
+            if (bounds[2] - bounds[0] <= width - 2 * self.MARGIN
+                    and bounds[3] - bounds[1] <= available_height):
+                break
+        else:
+            self.logger.warning("Bible overlay skipped: verse does not fit the display.")
+            return
+        position = self.config.getint("position")
+        x = (width - self.MARGIN - bounds[2] if position in (1, 3)
+             else self.MARGIN - bounds[0])
+        y = (height - self.MARGIN - bounds[3] if position in (2, 3)
+             else self.MARGIN - bounds[1])
+        color = self.config.get("font_color")
+        draw.multiline_text(
+            (x, y), text, font=font, spacing=4,
+            align="right" if position in (1, 3) else "left",
+            fill=ImageColor.getcolor(color, image.mode),
+            stroke_width=self.STROKE,
+            stroke_fill=ImageColor.getcolor("black" if color == "white" else "white", image.mode),
+        )
+        if not photo.horizontal:
+            image = image.transpose(
+                Image.Transpose.ROTATE_270 if photo.rotation == 90
+                else Image.Transpose.ROTATE_90
+            )
+        image.save(photo.path)
+        self.logger.info("Bible verse added: %s (%s)", reference, version)
