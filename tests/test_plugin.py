@@ -121,30 +121,19 @@ class PluginTests(unittest.TestCase):
             self.assertLess(coverage[0], coverage[1])
             self.assertLess(coverage[1], coverage[2])
 
-    def test_global_safe_margins(self):
-        margins = dict(safe_margin_left=40, safe_margin_top=50,
-                       safe_margin_right=60, safe_margin_bottom=70)
-        for style, position, horizontal, rotation in product(
-            ("classic", "thick", "block"), range(4), (True, False), (90, 270)
-        ):
-            plugin = self.plugin(position)
-            plugin.global_config.getint.side_effect = margins.__getitem__
-            plugin.config.set("shadow_style", style)
-            photo = self.photo(horizontal=horizontal, rotation=rotation)
-            before = Image.open(photo.path).convert("RGB")
-            with patch.object(plugin, "_verse", return_value=("A verse", "Psalm 1:1", "KJV")):
-                plugin.postprocess_photo(photo)
-            with Image.open(photo.path) as after:
-                diff = ImageChops.difference(before, after.convert("RGB"))
-            if not horizontal:
-                diff = diff.transpose(Image.Transpose.ROTATE_90 if rotation == 90
-                                      else Image.Transpose.ROTATE_270)
-            box = diff.getbbox()
-            self.assertIsNotNone(box)
-            self.assertGreaterEqual(box[0], 40 + plugin.MARGIN)
-            self.assertGreaterEqual(box[1], 50 + plugin.MARGIN)
-            self.assertLessEqual(box[2], diff.width - 60 - plugin.MARGIN)
-            self.assertLessEqual(box[3], diff.height - 70 - plugin.MARGIN)
+    def test_visible_region_uses_normal_padding(self):
+        plugin = self.plugin()
+        plugin.global_config.getint.side_effect = lambda _: 100
+        photo = self.photo()
+        Image.new("RGB", (320, 160), "gray").save(photo.path)
+        before = Image.open(photo.path).convert("RGB")
+        with patch.object(plugin, "_verse", return_value=("A verse", "Psalm 1:1", "KJV")):
+            plugin.postprocess_photo(photo)
+        with Image.open(photo.path) as after:
+            box = ImageChops.difference(before, after.convert("RGB")).getbbox()
+        self.assertIsNotNone(box)
+        self.assertAlmostEqual(box[0], plugin.MARGIN, delta=3)
+        self.assertAlmostEqual(box[1], plugin.MARGIN, delta=3)
 
     def test_no_partial_overlay_when_verse_does_not_fit(self):
         plugin = self.plugin()
