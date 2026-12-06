@@ -18,3 +18,7 @@ font_color=white
 # Shadow style. Classic uses a 2-pixel outline, thick uses a 4-pixel outline,
 # and block puts a solid, rounded background behind each line.
 shadow_style=classic
+
+# Bible language and translation. Original uses the verse supplied by OurManna.
+# Other translations are retrieved from bible-api.com for the same reference.
+translation=Original (OurManna)

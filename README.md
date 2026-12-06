@@ -38,6 +38,7 @@ starting epiframe. The four original setting names and values are preserved:
 | `position` | `0` | `0` top-left, `1` top-right, `2` bottom-left, `3` bottom-right. |
 | `font` | `20` | Font size in pixels, minimum `8`. |
 | `font_color` | `white` | `white` or `black`. The outline or block uses the opposite color. |
+| `translation` | `Original (OurManna)` | Select a Bible edition, including English, Spanish, German, Italian, Dutch, Portuguese, Swedish and Finnish. |
 | `shadow_style` | `classic` | `classic` keeps the original 2-pixel outline, `thick` uses a 4-pixel outline, and `block` adds a solid, rounded background that follows each line. |
 
 ![Classic, thick and block styles applied to the same verse](docs/shadow-styles.png)
@@ -58,7 +59,7 @@ the old `static/fonts` path are no longer used.
 The free [OurManna API](https://www.ourmanna.com/verses/api/) requires internet
 access and no API key. It is queried with a ten-second timeout. Network errors,
 HTTP failures or invalid responses leave the photo unchanged and log a warning.
-The translation is supplied by OurManna; this plugin does not select one.
+By default, the verse and translation come from OurManna. Selecting another edition fetches the same passage from [bible-api.com](https://bible-api.com/), a free service offering public-domain and freely licensed translations. If a translation is temporarily unavailable, the original verse is shown with its original version label.
 
 ## Tests
 

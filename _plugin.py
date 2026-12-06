@@ -1,6 +1,7 @@
 """Verse-of-the-day overlay for epiframe 2.0 (Plugin API v2)."""
 
 from importlib.resources import files
+from urllib.parse import quote
 
 import requests
 from PIL import Image, ImageColor, ImageDraw, ImageFont
@@ -20,6 +21,24 @@ class Plugin(PluginBase):
     STROKE = 2
     TIMEOUT = 10
     VERSE_URL = "https://beta.ourmanna.com/api/v1/get?format=json&order=daily"
+    TRANSLATION_URL = "https://bible-api.com/"
+    TRANSLATIONS = {
+        "Original (OurManna)": None,
+        "English - King James Version (KJV)": "kjv",
+        "English - Berean Standard Bible (BSB)": "bsb",
+        "English - World English Bible (WEB)": "web",
+        "English - World English Bible, British (WEBBE)": "webbe",
+        "English - American Standard Version (ASV)": "asv",
+        "English - Bible in Basic English (BBE)": "bbe",
+        "English - Douay-Rheims (DRA)": "dra",
+        "Spanish - Reina Valera 1909": "rv1909",
+        "German - Luther Bible 1912": "luther1912",
+        "Italian - Riveduta": "riveduta",
+        "Dutch - Statenvertaling": "statenvertaling",
+        "Portuguese - Almeida 1911": "arc1911",
+        "Swedish - Swedish Bible": "swedish",
+        "Finnish - Finnish Bible": "biblia",
+    }
 
     def settings(self) -> list[ConfigProperty]:
         return [
@@ -32,6 +51,8 @@ class Plugin(PluginBase):
                            possible=["white", "black"]),
             ConfigProperty("shadow_style", dependency="is_enabled",
                            possible=["classic", "thick", "block"]),
+            ConfigProperty("translation", dependency="is_enabled",
+                           possible=list(self.TRANSLATIONS)),
         ]
 
     def _verse(self) -> tuple[str, str, str] | None:
@@ -45,10 +66,35 @@ class Plugin(PluginBase):
             values = tuple(details[key] for key in ("text", "reference", "version"))
             if not all(isinstance(value, str) and value.strip() for value in values):
                 raise ValueError("missing verse text, reference or version")
-            return tuple(" ".join(value.split()) for value in values)
+            verse = tuple(" ".join(value.split()) for value in values)
+            return self._translate(verse)
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
             self.logger.warning("Bible verse unavailable; keeping the photo: %s", error)
             return None
+
+    def _translate(self, verse: tuple[str, str, str]) -> tuple[str, str, str]:
+        """Look up the same passage in a selected freely available translation."""
+        translation = self.TRANSLATIONS[self.config.get("translation")]
+        if translation is None:
+            return verse
+        try:
+            response = requests.get(
+                self.TRANSLATION_URL + quote(verse[1], safe=""),
+                params={"translation": translation},
+                timeout=self.TIMEOUT,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict) or data.get("translation_id") != translation:
+                raise ValueError("unexpected Bible translation")
+            text = data["text"]
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("missing translated verse")
+            return " ".join(text.split()), verse[1], translation.upper()
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            self.logger.warning("Bible translation %s unavailable; using original verse: %s",
+                                translation, error)
+            return verse
 
     @staticmethod
     def _font(size: int) -> ImageFont.FreeTypeFont:
