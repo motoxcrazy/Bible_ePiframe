@@ -37,9 +37,13 @@ starting epiframe. The four original setting names and values are preserved:
 | `is_enabled` | `0` | Set to `1` to enable the overlay. |
 | `position` | `0` | `0` top-left, `1` top-right, `2` bottom-left, `3` bottom-right. |
 | `font` | `20` | Font size in pixels, minimum `8`. |
-| `font_color` | `white` | `white` or `black`, with an outline in the opposite color. |
+| `font_color` | `white` | `white` or `black`. The outline or block uses the opposite color. |
+| `shadow_style` | `classic` | `classic` keeps the original 2-pixel outline, `thick` uses a 4-pixel outline, and `block` adds a solid, rounded background that follows each line. |
 
-Settings also appear on the plugin's settings page in the epiframe web interface.
+![Classic, thick and block styles applied to the same verse](docs/shadow-styles.png)
+
+Choose `shadow_style` on the plugin's settings page in the epiframe web interface.
+When an existing configuration is loaded, epiframe adds `shadow_style=classic` automatically.
 Verses wrap inside a 30-pixel margin and reduce their font size when needed to
 fit the display. Portrait frames work with either rotation. If a verse cannot
 fit even at size 8, the photo is left unchanged and a warning is logged.
